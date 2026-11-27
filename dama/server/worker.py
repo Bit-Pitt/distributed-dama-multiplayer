@@ -9,9 +9,10 @@ from .game_store import GameStore
 
 @Pyro5.api.expose
 class Worker:
-    """
-    Strato che traduce le chiamate remote in chiamate al GameStore.
-    Gli errori attesi diventano risposte {"ok": False, "error": codice, ...}
+    """Strato che traduce le chiamate remote in chiamate al GameStore.  (API del server)
+
+    Gli errori attesi diventano risposte {"ok": False, "error": codice, ...}.
+    Le partite non si creano qui: le assegna il leader (vedi ClusterService).
     """
 
     def __init__(self, store: GameStore | None = None):
@@ -22,9 +23,6 @@ class Worker:
             return protocol.ok(**fn(*args))
         except GameError as exc:
             return protocol.err(exc.code, str(exc))
-
-    def create_game(self):
-        return protocol.ok(game_id=self._store.create_game())
 
     def join_game(self, game_id):
         return self._run(self._store.join_game, game_id)

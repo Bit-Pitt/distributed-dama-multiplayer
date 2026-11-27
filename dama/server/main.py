@@ -1,29 +1,36 @@
-"""Avvio di un nodo server:  python -m dama.server.main [--host H] [--port P]"""
 
+"""Avvio di un nodo:  python -m dama.server.main --id N [--config path]"""
 from __future__ import annotations
 
 import argparse
 
 import Pyro5.api
 
-from ..common.config import OBJECT_ID, load_seeds
+from ..common.config import CLUSTER_ID, DEFAULT_CONFIG, WORKER_ID, load_nodes
+from .node import Node
+from .service import ClusterService
 from .worker import Worker
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--host")
-    parser.add_argument("--port", type=int)
+    parser.add_argument("--id", type=int, required=True, help="id del nodo in cluster.json")
+    parser.add_argument("--config", default=str(DEFAULT_CONFIG))
     args = parser.parse_args()
 
-    seed_host, seed_port = load_seeds()[0]
-    host = args.host or seed_host
-    port = args.port or seed_port
+    nodes = load_nodes(args.config)
+    me = next(n for n in nodes if n.id == args.id)
 
-    daemon = Pyro5.api.Daemon(host=host, port=port)
-    uri = daemon.register(Worker(), objectId=OBJECT_ID)
-    print(f"Server in ascolto: {uri}")
-    daemon.requestLoop()
+    node = Node(me, nodes, log=lambda m: print(f"[nodo {me.id}] {m}", flush=True))
+    daemon = Pyro5.api.Daemon(host=me.host, port=me.port)
+    daemon.register(Worker(node.store), objectId=WORKER_ID)
+    daemon.register(ClusterService(node), objectId=CLUSTER_ID)
+    print(f"[nodo {me.id}] in ascolto su {me.host}:{me.port}", flush=True)
+    node.start()
+    try:
+        daemon.requestLoop()
+    finally:
+        node.stop()
 
 
 if __name__ == "__main__":

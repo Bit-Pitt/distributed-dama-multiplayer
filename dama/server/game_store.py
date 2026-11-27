@@ -68,14 +68,18 @@ class GameStore:
     # Api fornite al client    [Derivano diretto dalle funzionalità SRS]
 
 
-
-    # Creare una partita:
-    def create_game(self) -> str:
+    
+    # API per creare una partita:   (l'id è quello che il client avrebbe dovuto ricevere dal leader)
+    def create_game(self, game_id: str | None = None) -> str:
+        """Crea una partita. Con `game_id` (assegnato dal leader) è idempotente."""
         with self._lock:
-            game_id = secrets.token_hex(3)      #libreria per generare il gameID
-            while game_id in self._games:       #mi assicuro sia diverso tra gli esistenti
+            if game_id is not None:
+                self._games.setdefault(game_id, Game(game_id))
+                return game_id
+            game_id = secrets.token_hex(3)        #libreria per generare il gameID
+            while game_id in self._games:         #mi assicuro sia diverso tra gli esistenti
                 game_id = secrets.token_hex(3)
-            self._games[game_id] = Game(game_id)        #
+            self._games[game_id] = Game(game_id)
         return game_id
 
     # Client prova a entrare in una partita di un certo id  (c'è posto se non sono già presenti due token)
