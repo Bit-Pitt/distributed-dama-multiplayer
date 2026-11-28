@@ -109,5 +109,21 @@ class Harness:
     def client(self):
         return ClusterClient(self.nodes, leader_wait=6.0)
 
-    def games_per_node(self):
-        return {i: len(node.store.list_games()) for i, (node, _) in self.running.items()}
+    def games_per_node(self, role="primary"):
+        return {i: sum(1 for g in node.store.list_games() if g["role"] == role)
+                for i, (node, _) in self.running.items()}
+
+    def freeze(self, node_id):
+        """Simula un nodo LENTO, non morto: smette di mandare heartbeat ma risponde alle chiamate."""
+        self.running[node_id][0]._monitor.stop()
+
+
+def join_both(client, game_id, worker, relocate=False):
+    """Fa entrare i due giocatori. Con relocate=True la connessione segue la partita dopo un failover."""
+    from dama.engine import Color
+    conn = client.connect(worker, game_id if relocate else None)
+    tokens = {}
+    for _ in range(2):
+        r = conn.call("join_game", game_id, idempotent=False)
+        tokens[Color(r["color"])] = r["token"]
+    return conn, tokens

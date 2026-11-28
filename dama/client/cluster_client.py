@@ -70,6 +70,7 @@ class ClusterClient:
         return self._leader_call("status")
 
     # ---------- gioco ----------
-    @staticmethod
-    def connect(worker: NodeInfo) -> Connection:
-        return Connection(worker.worker_uri)
+    def connect(self, worker: NodeInfo, game_id: str | None = None) -> Connection:
+        """Connessione a un worker. Con `game_id`, se la partita cambia server la segue da sola."""
+        relocate = (lambda: self.locate(game_id).worker_uri) if game_id else None
+        return Connection(worker.worker_uri, relocate=relocate)

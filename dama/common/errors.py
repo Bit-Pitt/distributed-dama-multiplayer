@@ -18,6 +18,8 @@ class Code:
     NODE_DOWN = "node_down"
     NO_WORKER = "no_worker"
     UNKNOWN_NODE = "unknown_node"
+    NOT_PRIMARY = "not_primary"      # questo nodo non è (più) il primary della partita
+    STALE_EPOCH = "stale_epoch"      # replica/promozione con epoch superato
 
 
 class GameError(Exception):

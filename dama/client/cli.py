@@ -51,18 +51,20 @@ def main(argv: list[str] | None = None) -> int:
                 print("(nessuna partita)")
             for g in games:
                 state = "finita" if g["over"] else "in corso"
-                where = f"nodo {g['node_id']}" + ("" if g["alive"] else " (GIÙ)")
+                where = f"primary={g['primary']} backup={g['backup']} epoch={g['epoch']}"
+                where += "" if g["alive"] else " (GIÙ)"
                 print(f"{g['game_id']}  {where}  giocatori={g['players']}/2  mosse={g['moves']}  {state}")
         elif args.cmd == "new":
             game_id, worker = client.create_game()
             print(f"partita creata: {game_id} sul nodo {worker.id}  (l'altro giocatore: join {game_id})")
-            _join_and_play(client.connect(worker), game_id)
+            _join_and_play(client.connect(worker, game_id), game_id)
+
         elif args.cmd == "join":
             worker = client.locate(args.game_id)
-            _join_and_play(client.connect(worker), args.game_id)
+            _join_and_play(client.connect(worker, args.game_id), args.game_id)
         elif args.cmd == "watch":
             worker = client.locate(args.game_id)
-            watch(client.connect(worker), args.game_id)
+            watch(client.connect(worker, args.game_id), args.game_id)
     except (GameError, ConnectionLost) as exc:
         print(f"errore: {exc}")
         return 1

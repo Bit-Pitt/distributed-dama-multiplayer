@@ -40,8 +40,14 @@ class ClusterService:
     def report(self):
         return protocol.ok(**self._node.report())
 
-    def host_game(self, game_id):
-        return self._run(self._node.host_game, game_id)
+    def host_game(self, game_id, backup_id):
+        return self._run(self._node.host_game, game_id, backup_id)
+
+    def install_snapshot(self, snapshot):
+        return self._run(self._node.install_snapshot, snapshot)
+
+    def promote(self, game_id, epoch):
+        return self._run(self._node.promote, game_id, epoch)
 
     # --- client -> leader (lobby) ---
     def create_game(self):

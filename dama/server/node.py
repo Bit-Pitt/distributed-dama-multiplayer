@@ -13,7 +13,6 @@ from .game_store import GameStore
 from .heartbeat import Monitor
 from .leader import Directory
 
-
 '''
     Ogni server è un oggetto "Node", il leader avrà a disposizione la Directory
 '''
@@ -27,6 +26,8 @@ class Node:
         self.peers = {n.id: n for n in nodes if n.id != me.id}
         self.timing = timing or Timing()
         self.store = store or GameStore()
+        self.store.node_id = me.id
+        self.store.replicate = self._replicate  # la replica sul backup passa da qui
         self.boot_id = secrets.token_hex(4)  # cambia a ogni avvio: rivela i riavvii
         self._emit = log or (lambda m: None)
         self.directory: Directory | None = None  # solo mentre sono leader
@@ -95,7 +96,7 @@ class Node:
             except rpc.Unreachable:
                 continue
             if self.directory is directory:
-                directory.report(peer, reply["boot_id"], reply["games"])
+                self._deliver(directory, directory.report(peer, reply["boot_id"], reply["games"]))
 
     # ---------- tick periodici (chiamati dal Monitor) ----------
     def leader_tick(self) -> None:
@@ -105,6 +106,7 @@ class Node:
         directory.report(self.me, self.boot_id, self.store.list_games())
         for node_id in directory.sweep():
             self._log(f"worker {node_id} dichiarato morto")
+            self._deliver(directory, directory.failover(node_id))
         self._ticks += 1
         if self._ticks % self.timing.leader_check_every == 0:
             self.election.check_superseded()
@@ -132,15 +134,54 @@ class Node:
         peer = self.peers.get(node_id)
         if peer is None:
             raise GameError(Code.UNKNOWN_NODE, f"nodo sconosciuto: {node_id}")
-        directory.report(peer, boot_id, games)
+        self._deliver(directory, directory.report(peer, boot_id, games))
         return {"leader_id": self.me.id, "term": self.election.term}
 
     def report(self) -> dict:
         return {"boot_id": self.boot_id, "games": self.store.list_games()}
 
-    def host_game(self, game_id: str) -> dict:
-        self.store.create_game(game_id)
+    def host_game(self, game_id: str, backup_id: int | None) -> dict:
+        """Il leader mi assegna una partita come primary. Rispondo con il backup effettivo."""
+        self.store.create_game(game_id, backup_id)
+        return {"backup_id": self.store.peer_of(game_id)}
+
+    def install_snapshot(self, snapshot: dict) -> dict:
+        """Sono il backup: il primary mi manda lo stato della partita."""
+        self.store.install_snapshot(snapshot)
         return {}
+
+    def promote(self, game_id: str, epoch: int) -> dict:
+        """Il leader mi promuove a primary (epoch + 1)."""
+        self.store.promote(game_id, epoch)
+        return {}
+
+    # ---------- replica e failover ----------
+    def _replicate(self, peer_id: int, snapshot: dict) -> str:
+        """Replica sincrona di una partita sul suo backup: "ok" | "down" | "stale"."""
+        try:
+            reply = self._call_peer(peer_id, "install_snapshot", snapshot)
+        except rpc.Unreachable:
+            return "down"
+        return "ok" if reply["ok"] else "stale"
+
+    def _deliver(self, directory: Directory, promotions: list) -> None:
+        """Esegue le promozioni decise dalla directory (backup -> primary)."""
+        for game_id, new_primary, epoch in promotions:
+            try:
+                if new_primary == self.me.id:
+                    self.store.promote(game_id, epoch)
+                else:
+                    reply = self._call_peer(new_primary, "promote", game_id, epoch)
+                    if not reply["ok"]:
+                        self._log(f"promozione di {game_id} rifiutata: {reply['message']}")
+                        continue
+            except rpc.Unreachable:
+                directory.mark_down(new_primary)  # anche il backup è giù: partita persa
+                continue
+            except GameError as exc:
+                self._log(f"promozione di {game_id} rifiutata: {exc}")
+                continue
+            self._log(f"partita {game_id}: nodo {new_primary} promosso primary (epoch {epoch})")
 
     # ---------- API lobby (client -> leader) ----------
     def create_game(self) -> dict:
@@ -150,16 +191,18 @@ class Node:
             game_id = secrets.token_hex(3)
         for _ in range(len(self.peers) + 1):
             target = directory.pick_worker()  # Least Connections
+            backup = directory.pick_backup(target.id)
+            wanted = backup.id if backup else None
             try:
                 if target.id == self.me.id:
-                    self.store.create_game(game_id)
+                    backup_id = self.host_game(game_id, wanted)["backup_id"]
                 else:
-                    self._call_peer(target.id, "host_game", game_id)
+                    backup_id = self._call_peer(target.id, "host_game", game_id, wanted)["backup_id"]
             except rpc.Unreachable:
                 directory.mark_down(target.id)
                 continue
-            directory.add_game(game_id, target.id)
-            self._log(f"partita {game_id} assegnata al nodo {target.id}")
+            directory.add_game(game_id, target.id, backup_id)
+            self._log(f"partita {game_id}: primary nodo {target.id}, backup {backup_id}")
             return {"game_id": game_id, "worker": target.to_dict()}
         raise GameError(Code.NO_WORKER, "nessun worker disponibile")
 
